@@ -229,6 +229,31 @@ class TestContextCacheEviction:
         assert again is first
 
 
+class TestContextIsLoaded:
+    """An async caller asks ``context_is_loaded``, then calls ``load_context`` in a thread."""
+
+    def test_context_is_loaded_follows_the_cache(self, monkeypatch):
+        codekb_service = CodeKBService.instance()
+        loads = []
+
+        def load_space(space_id):
+            loads.append(space_id)
+            return SimpleNamespace(space_id=space_id)
+
+        monkeypatch.setattr(codekb_service.orchestrator, "load_space", load_space)
+
+        assert not codekb_service.context_is_loaded("a")
+
+        codekb_service.load_context("a")
+        assert codekb_service.context_is_loaded("a")
+        assert not codekb_service.context_is_loaded("b")  # another space is not in memory
+        codekb_service.load_context("a")
+        assert loads == ["a"]  # in memory: no second load
+
+        codekb_service.invalidate_context("a")
+        assert not codekb_service.context_is_loaded("a")
+
+
 class TestDeleteSpace:
     @pytest.mark.anyio
     async def test_delete_removes_status_from_list(self):

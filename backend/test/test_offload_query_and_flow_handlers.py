@@ -4,8 +4,9 @@ A stand-in service records each call with its arguments and the thread that made
 it. Each handler runs on a single loop: a route through ASGI, a tool by a direct
 call. A handler that calls the service directly makes the call on the thread of
 the loop; one that goes through ``asyncio.to_thread`` makes it on a worker thread.
-Further tests check that the output is unchanged and that a denied caller starts
-no read. The last test runs a route against the real service methods.
+Further tests check that the output is unchanged, that a handler loads its space
+before it reads it, and that a denied caller starts no load and no read. The last
+tests run a route against the real service methods.
 """
 
 import asyncio
@@ -71,9 +72,10 @@ CALL_GRAPH_DEPTH = int(require_config("analysis.call_graph_depth"))
 class RecordingService:
     """Stand-in for CodeKBService: records each call, then returns a fixed value."""
 
-    def __init__(self):
+    def __init__(self, in_memory=True):
         self.calls = []
         self.threads = []
+        self.in_memory = in_memory
 
     def _record(self, name, result, *args, **kwargs):
         self.calls.append((name, args, kwargs))
@@ -82,6 +84,13 @@ class RecordingService:
 
     def names(self):
         return [call[0] for call in self.calls]
+
+    def context_is_loaded(self, space_id):
+        return self.in_memory
+
+    def load_context(self, space_id):
+        self._record("load_context", None, space_id)
+        self.in_memory = True
 
     def find_component(self, *a, **kw):
         return self._record("find_component", COMPONENT, *a, **kw)
@@ -306,6 +315,8 @@ TOOLS = {
 }
 # Tools that take a space, and so pass the READ gate before they touch the service.
 GATED_TOOLS = [key for key in TOOLS if key not in ("list_hyperspaces", "get_hyperspace_details")]
+# Tools that read the context of a space. get_space_details reads the status first.
+CONTEXT_TOOLS = [key for key in GATED_TOOLS if key != "get_space_details"]
 
 
 @pytest.mark.parametrize("key", list(ROUTES))
@@ -387,16 +398,46 @@ def test_route_errors_keep_their_status_codes():
         assert resp.status_code == expected, (name, resp.text)
 
 
+def test_space_that_is_not_found_gives_404():
+    def missing(self, space_id):
+        raise SpaceNotFoundError(space_id)
+
+    for url, _ in ROUTES.values():
+        with patch.object(RecordingService, "load_context", missing):
+            (resp,), svc = _request(url, svc=RecordingService(in_memory=False))
+        assert resp.status_code == 404, (url, resp.text)
+        assert svc.calls == [], url  # no read after a load that failed
+
+
+@pytest.mark.parametrize("key", list(ROUTES))
+def test_route_loads_the_space_before_it_reads(key):
+    url, service_calls = ROUTES[key]
+    _, svc = _request(url, svc=RecordingService(in_memory=False))
+    assert svc.calls == [("load_context", ("sp1",), {}), *service_calls]
+
+
+@pytest.mark.parametrize("key", CONTEXT_TOOLS)
+def test_tool_loads_the_space_before_it_reads(key):
+    tool, args, service_calls, _ = TOOLS[key]
+    _, svc = _call_tool(tool, *args, svc=RecordingService(in_memory=False))
+    assert svc.calls == [("load_context", ("sp1",), {}), *service_calls]
+
+
+def test_get_space_details_starts_no_load():
+    _, svc = _call_tool(query_tools.get_space_details, "sp1", svc=RecordingService(in_memory=False))
+    assert svc.names() == ["get_space"]
+
+
 @pytest.mark.parametrize("key", GATED_TOOLS)
-def test_denied_tool_starts_no_read(key):
+def test_denied_tool_starts_no_load_and_no_read(key):
     tool, args, _, output_start = TOOLS[key]
-    out, svc = _call_tool(tool, *args, gate=_deny)
+    out, svc = _call_tool(tool, *args, svc=RecordingService(in_memory=False), gate=_deny)
     assert not out.startswith(output_start), out
     assert svc.calls == []
 
 
-def test_denied_route_starts_no_read():
-    svc = RecordingService()
+def test_denied_route_starts_no_load_and_no_read():
+    svc = RecordingService(in_memory=False)
     svc.read_status = lambda space_id: None  # the gate denies a space with no status record
 
     for url, _ in ROUTES.values():
@@ -413,7 +454,16 @@ class _Storage:
 
     def __init__(self, service, monkeypatch):
         self.loads = []
+        self.heads = []
+        self.load_context_calls = []
         self.threads = set()  # the names of the threads that read storage
+        load_context = service.load_context
+
+        def counted_load_context(space_id):
+            self.load_context_calls.append(space_id)
+            load_context(space_id)
+
+        monkeypatch.setattr(service, "load_context", counted_load_context)
         monkeypatch.setattr(service, "_read_kb_etag", self.read_kb_etag)
         monkeypatch.setattr(service.orchestrator, "load_space", self.load_space)
         monkeypatch.setattr(service, "get_vector_description", lambda space_id, cid: None)
@@ -422,6 +472,7 @@ class _Storage:
         self.threads.add(threading.current_thread().name.rsplit("_", 1)[0])
 
     def read_kb_etag(self, space_id):
+        self.heads.append(space_id)
         self._record_thread()
         return "v1"
 
@@ -452,12 +503,48 @@ class _Storage:
 FIND_IN_SP1 = "/api/spaces/sp1/components/sp1::mod.func"
 
 
-def test_route_reads_the_real_service_off_the_loop(monkeypatch):
+def test_route_shares_one_load_of_the_real_service(monkeypatch):
     storage = _Storage(CodeKBService.instance(), monkeypatch)
 
     responses, _ = _request(FIND_IN_SP1, count=8, real_service=True)
 
     assert [resp.status_code for resp in responses] == [200] * 8
     assert {resp.json()["id"] for resp in responses} == {"sp1::mod.func"}
-    assert storage.loads == ["sp1"]  # the lock of the service gives one load
-    assert storage.threads == {"asyncio"}  # the default executor, not the loop
+    assert storage.loads == ["sp1"]
+    assert storage.load_context_calls == ["sp1"]  # the eight requests shared one call
+    assert storage.threads == {"codekb-context-load"}  # not the loop, not the default executor
+
+
+def test_version_check_of_a_space_in_memory_uses_no_load_thread(monkeypatch):
+    service = CodeKBService.instance()
+    storage = _Storage(service, monkeypatch)
+    _request(FIND_IN_SP1, real_service=True)
+    service._context_cache["sp1"].checked_at -= service._refresh_check_ttl_s  # the check is due
+    storage.threads.clear()
+    heads_before = len(storage.heads)
+
+    (resp,), _ = _request(FIND_IN_SP1, real_service=True)
+
+    assert resp.status_code == 200
+    assert len(storage.heads) - heads_before == 1
+    assert storage.threads == {"asyncio"}  # the thread of the read, as before
+    assert storage.load_context_calls == ["sp1"]  # the first request only
+
+
+def test_new_version_of_a_space_in_memory_loads_in_the_thread_of_the_read(monkeypatch):
+    # This is a limit of the shared load, not a requirement. A change that sends this
+    # load through the shared load must change this test.
+    service = CodeKBService.instance()
+    storage = _Storage(service, monkeypatch)
+    _request(FIND_IN_SP1, real_service=True)
+    service._context_cache["sp1"].checked_at -= service._refresh_check_ttl_s  # the check is due
+    monkeypatch.setattr(service, "_read_kb_etag", lambda space_id: "v2")
+    storage.threads.clear()
+
+    (resp,), _ = _request(FIND_IN_SP1, real_service=True)
+
+    assert resp.status_code == 200
+    assert storage.loads == ["sp1", "sp1"]
+    # The second load is not a shared load: it does not count against the limit.
+    assert storage.threads == {"asyncio"}
+    assert storage.load_context_calls == ["sp1"]

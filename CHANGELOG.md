@@ -42,6 +42,18 @@ infrastructure together.
   asyncio event loop while they load a space, read S3 or the vector store, or read
   source files.
 
+- The query REST routes (`GET /api/spaces/{id}/components`,
+  `GET /api/spaces/{id}/components/{name}`, `GET /api/spaces/{id}/components/{name}/flow`,
+  `GET /api/spaces/{id}/components/{name}/deps` and `GET /api/spaces/{id}/search`) and the
+  MCP tools `find_component`, `search_components`, `list_components`, `show_component`,
+  `get_stats`, `trace_flow`, `show_dependencies` and `get_call_graph_with_source` now
+  share one load when several requests need a space that is not in memory. A request
+  that waits for that load holds no thread. When the load fails, each request that
+  waited for it fails (before: each request tried the load again). At most two of these
+  loads run at one time, so a load for one more space waits for a free load thread.
+  `GET /api/spaces/{id}/search` now loads the space before its vector query, so a space
+  with no knowledge base gets 404 also when the vector query fails (before: 500).
+
 ## [1.2.0] - 2026-12-01
 
 ### Added

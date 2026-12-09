@@ -132,6 +132,8 @@ def service(tmp_path, monkeypatch):
         flow_analyzer=flow,
     )
     monkeypatch.setattr(CodeKBService, "_load_context", lambda self, space_id: ctx)
+    # The patched _load_context returns the test context, so no load must run.
+    monkeypatch.setattr(CodeKBService, "context_is_loaded", lambda self, space_id: True)
     svc = object.__new__(CodeKBService)
     return svc
 

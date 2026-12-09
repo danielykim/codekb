@@ -13,6 +13,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ...service.codekb_service import CodeKBService, SpaceNotFoundError
+from ...service.context_loads import ensure_context_loaded
 from ..auth import require_current_user
 from ..display import (
     attach_search_display_names,
@@ -48,6 +49,7 @@ async def list_or_search_components(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
+        await ensure_context_loaded(codekb_service, space_id)
         if pattern:
             results = await asyncio.to_thread(
                 codekb_service.search_components, space_id, pattern, component_type=type
@@ -69,6 +71,7 @@ async def find_component(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
+        await ensure_context_loaded(codekb_service, space_id)
         result = await asyncio.to_thread(codekb_service.find_component, space_id, name)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
@@ -97,6 +100,7 @@ async def trace_flow(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
+        await ensure_context_loaded(codekb_service, space_id)
         result = await asyncio.to_thread(codekb_service.trace_flow, space_id, name, depth)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
@@ -121,6 +125,7 @@ async def show_dependencies(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
+        await ensure_context_loaded(codekb_service, space_id)
         result = await asyncio.to_thread(codekb_service.show_dependencies, space_id, name)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
@@ -159,6 +164,7 @@ async def semantic_search(
     codekb_service = CodeKBService.instance()
     logger.info(f"GET /spaces/{space_id}/search q={q!r}, limit={limit}, user={user.sub}")
     try:
+        await ensure_context_loaded(codekb_service, space_id)
         results = await asyncio.to_thread(
             codekb_service.semantic_search, q, n_results=limit, space_id=space_id
         )

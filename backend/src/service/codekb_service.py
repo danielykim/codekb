@@ -805,6 +805,24 @@ class CodeKBService:
                 )
         return ctx
 
+    def context_is_loaded(self, space_id: str) -> bool:
+        """True when the space's context is in memory.
+
+        A dict lookup under the cache lock, with no I/O. An async caller can ask on
+        the event loop, and then decide to call ``load_context`` in a worker thread.
+        """
+        with self._context_cache_lock:
+            return space_id in self._context_cache
+
+    def load_context(self, space_id: str) -> None:
+        """Load the space's context into memory when it is not there.
+
+        For a space in memory, it makes the version check when that check is due.
+        This call blocks. An async caller runs it in a worker thread, and reads the
+        context later through the other methods of the service.
+        """
+        self._load_context(space_id)
+
     def _reconcile_version(self, space_id: str) -> None:
         """Drop the cached context if knowledge_base.json changed in S3.
 

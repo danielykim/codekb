@@ -6,6 +6,7 @@ from typing import Optional
 from mcp.server.fastmcp import Context
 
 from ...service.codekb_service import CodeKBService
+from ...service.context_loads import ensure_context_loaded
 from ...core.config import get_positive_int
 from ...core.models import SPACE_SEP
 from ...core.prompt_spotlighting import wrap_external, wrap_external_fields
@@ -32,6 +33,7 @@ async def find_component(name: str, raw_output: bool = False, ctx: Context = Non
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(name)
     await asyncio.to_thread(gate_space_read, ctx, sid)
+    await ensure_context_loaded(codekb_service, sid)
     result = await asyncio.to_thread(codekb_service.find_component, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
@@ -61,6 +63,7 @@ async def search_components(pattern: str, raw_output: bool = False, ctx: Context
     # component ids, the same way the UI route does.
     search_pattern = qualified.split(SPACE_SEP, 1)[1]
     await asyncio.to_thread(gate_space_read, ctx, sid)
+    await ensure_context_loaded(codekb_service, sid)
     results = await asyncio.to_thread(codekb_service.search_components, sid, search_pattern)
     if not results:
         return f"No components matching '{pattern}'"
@@ -89,6 +92,7 @@ async def list_components(
     """
     codekb_service = CodeKBService.instance()
     await asyncio.to_thread(gate_space_read, ctx, space_id)
+    await ensure_context_loaded(codekb_service, space_id)
     results = await asyncio.to_thread(
         codekb_service.list_components, space_id, component_type=component_type
     )
@@ -112,6 +116,7 @@ async def show_component(name: str, raw_output: bool = False, ctx: Context = Non
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(name)
     await asyncio.to_thread(gate_space_read, ctx, sid)
+    await ensure_context_loaded(codekb_service, sid)
     result = await asyncio.to_thread(codekb_service.find_component, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
@@ -134,6 +139,7 @@ async def get_stats(space_id: str, raw_output: bool = False, ctx: Context = None
     """
     codekb_service = CodeKBService.instance()
     await asyncio.to_thread(gate_space_read, ctx, space_id)
+    await ensure_context_loaded(codekb_service, space_id)
     stats = await asyncio.to_thread(codekb_service.get_stats, space_id)
     if raw_output:
         return json.dumps(wrap_external_fields(stats), default=str)

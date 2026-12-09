@@ -6,6 +6,7 @@ from typing import Dict, Any
 from mcp.server.fastmcp import Context
 
 from ...service.codekb_service import CodeKBService
+from ...service.context_loads import ensure_context_loaded
 from ...core.config import require_config
 from ...core.prompt_spotlighting import wrap_external, wrap_external_fields
 from .common import gate_space_read, parse_component_input, with_error_handling
@@ -30,6 +31,7 @@ async def trace_flow(
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(component)
     await asyncio.to_thread(gate_space_read, ctx, sid)
+    await ensure_context_loaded(codekb_service, sid)
     result = await asyncio.to_thread(codekb_service.trace_flow, sid, component_name, depth)
     if result is None:
         return f"Component '{component_name}' not found or no flow steps detected."
@@ -53,6 +55,7 @@ async def show_dependencies(component: str, raw_output: bool = False, ctx: Conte
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(component)
     await asyncio.to_thread(gate_space_read, ctx, sid)
+    await ensure_context_loaded(codekb_service, sid)
     result = await asyncio.to_thread(codekb_service.show_dependencies, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
@@ -83,6 +86,7 @@ async def get_call_graph_with_source(
     await asyncio.to_thread(gate_space_read, ctx, sid)
     if depth is None:
         depth = int(require_config("analysis.call_graph_depth"))
+    await ensure_context_loaded(codekb_service, sid)
     call_graph = await asyncio.to_thread(
         codekb_service.get_call_graph_with_source, sid, component_name, depth
     )

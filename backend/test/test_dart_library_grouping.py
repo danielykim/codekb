@@ -640,6 +640,8 @@ class TestQualifiedIdentityIsAddressable:
                 flow_analyzer=FlowAnalyzer(catalog),
             ),
         )
+        # The patched _load_context returns the test context, so no load must run.
+        monkeypatch.setattr(CodeKBService, "context_is_loaded", lambda self, space_id: True)
         monkeypatch.setattr(
             query_routes,
             "require_current_user",

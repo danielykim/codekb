@@ -29,6 +29,10 @@ infrastructure together.
   MCP tool no longer block the asyncio event loop while they read or write S3, so one
   slow call no longer delays every other request of the process.
 
+- A knowledge base without a stored call graph now builds its call graph once when
+  several threads need it at the same time. Before, each thread built it, and a thread
+  that read the graph during a build could get a result with missing calls.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added

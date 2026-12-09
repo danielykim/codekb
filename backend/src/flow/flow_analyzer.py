@@ -5,6 +5,7 @@ This module provides call graph construction, execution flow tracing,
 and dependency analysis functionality.
 """
 
+import threading
 from typing import List, Dict, Optional, Set, Tuple, Any
 from collections import defaultdict, deque
 from pathlib import Path
@@ -101,6 +102,9 @@ class FlowAnalyzer(IFlowAnalyzer):
         self._call_graph: Dict[str, List[Tuple[str, int]]] = {}
         self._reverse_call_graph: Dict[str, List[str]] = {}
         self._call_graph_built = False
+        # One thread at a time builds the call graph on first use (see
+        # _ensure_call_graph_built).
+        self._call_graph_build_lock = threading.Lock()
         self._tree_sitter_wrapper = TreeSitterWrapper()
         self._file_cache: Dict[str, Any] = {}  # Cache parsed AST trees
         self._inferred_param_types: Dict[
@@ -207,6 +211,20 @@ class FlowAnalyzer(IFlowAnalyzer):
                 comp_id: [call[0] for call in calls] for comp_id, calls in self._call_graph.items()
             }
 
+    def _ensure_call_graph_built(self) -> None:
+        """Build the call graph on first use.
+
+        Request handlers read one analyzer from several threads. A build clears and
+        fills the graph in place, so threads that arrive during a build wait for it.
+        The first check takes no lock: ``build_call_graph`` sets the flag after it
+        filled the graph.
+        """
+        if self._call_graph_built:
+            return
+        with self._call_graph_build_lock:
+            if not self._call_graph_built:
+                self.build_call_graph(self._component_repository.get_all_components())
+
     def trace_execution_flow(self, start_component: str, depth: int = 10) -> ExecutionFlow:
         """
         Trace execution flow from starting component.
@@ -222,9 +240,7 @@ class FlowAnalyzer(IFlowAnalyzer):
             ValueError: If start_component is not found
         """
         with ErrorContext(logger, f"trace execution flow from {start_component}"):
-            if not self._call_graph_built:
-                components = self._component_repository.get_all_components()
-                self.build_call_graph(components)
+            self._ensure_call_graph_built()
 
             if start_component not in self._call_graph:
                 raise ValueError(f"Component not found: {start_component}")
@@ -254,9 +270,7 @@ class FlowAnalyzer(IFlowAnalyzer):
             ValueError: If component is not found
         """
         with ErrorContext(logger, f"analyze dependencies for {component}"):
-            if not self._call_graph_built:
-                components = self._component_repository.get_all_components()
-                self.build_call_graph(components)
+            self._ensure_call_graph_built()
 
             if component not in self._call_graph:
                 # Component exists in catalog but not in the call graph
@@ -324,9 +338,7 @@ class FlowAnalyzer(IFlowAnalyzer):
         Returns:
             List of components in dependency path, or None if no path
         """
-        if not self._call_graph_built:
-            components = self._component_repository.get_all_components()
-            self.build_call_graph(components)
+        self._ensure_call_graph_built()
 
         if from_component not in self._call_graph or to_component not in self._call_graph:
             return None
@@ -355,9 +367,7 @@ class FlowAnalyzer(IFlowAnalyzer):
         Returns:
             List of circular dependency chains
         """
-        if not self._call_graph_built:
-            components = self._component_repository.get_all_components()
-            self.build_call_graph(components)
+        self._ensure_call_graph_built()
 
         cycles = []
         visited = set()
@@ -2103,9 +2113,17 @@ class FlowAnalyzer(IFlowAnalyzer):
         Returns:
             Dictionary containing call graph with source code, or None if not found
         """
-        return self._build_call_graph_with_source_recursive(
-            component_id, max_depth, set(), source_root
-        )
+        if self._call_graph_built:
+            return self._build_call_graph_with_source_recursive(
+                component_id, max_depth, set(), source_root
+            )
+        # Not built: a lazy build in a different thread can clear and fill the graph
+        # during this read. Hold the lock of that build. This starts no build, so a
+        # graph that is not built reads as it is.
+        with self._call_graph_build_lock:
+            return self._build_call_graph_with_source_recursive(
+                component_id, max_depth, set(), source_root
+            )
 
     def _build_call_graph_with_source_recursive(
         self,

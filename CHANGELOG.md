@@ -33,6 +33,15 @@ infrastructure together.
   several threads need it at the same time. Before, each thread built it, and a thread
   that read the graph during a build could get a result with missing calls.
 
+- The query REST routes (`GET /api/spaces/{id}/components`,
+  `GET /api/spaces/{id}/components/{name}`, `GET /api/spaces/{id}/components/{name}/flow`,
+  `GET /api/spaces/{id}/components/{name}/deps` and `GET /api/spaces/{id}/search`) and the
+  MCP tools `find_component`, `search_components`, `list_components`, `show_component`,
+  `get_stats`, `list_hyperspaces`, `get_space_details`, `get_hyperspace_details`,
+  `trace_flow`, `show_dependencies` and `get_call_graph_with_source` no longer block the
+  asyncio event loop while they load a space, read S3 or the vector store, or read
+  source files.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added

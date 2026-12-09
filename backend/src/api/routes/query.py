@@ -7,6 +7,7 @@ GET    /spaces/{id}/components/{name}/deps  — show dependencies
 GET    /spaces/{id}/search                  — semantic search
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -48,9 +49,13 @@ async def list_or_search_components(
     codekb_service = CodeKBService.instance()
     try:
         if pattern:
-            results = codekb_service.search_components(space_id, pattern, component_type=type)
+            results = await asyncio.to_thread(
+                codekb_service.search_components, space_id, pattern, component_type=type
+            )
         else:
-            results = codekb_service.list_components(space_id, component_type=type)
+            results = await asyncio.to_thread(
+                codekb_service.list_components, space_id, component_type=type
+            )
         return [with_display_name(component) for component in results]
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
@@ -64,14 +69,16 @@ async def find_component(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
-        result = codekb_service.find_component(space_id, name)
+        result = await asyncio.to_thread(codekb_service.find_component, space_id, name)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
     if result is None:
         raise HTTPException(status_code=404, detail=f"Component not found: {name}")
 
     # Enrich with vector store description when available (replaces catalog heuristic)
-    vector_desc = codekb_service.get_vector_description(space_id, result["id"])
+    vector_desc = await asyncio.to_thread(
+        codekb_service.get_vector_description, space_id, result["id"]
+    )
     if vector_desc:
         result["business_behavior"]["description"] = vector_desc
 
@@ -90,13 +97,14 @@ async def trace_flow(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
-        result = codekb_service.trace_flow(space_id, name, depth)
+        result = await asyncio.to_thread(codekb_service.trace_flow, space_id, name, depth)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
     if result is None:
         raise HTTPException(status_code=404, detail=f"Component not found or no flow: {name}")
 
-    meta_by_id = {c["id"]: c for c in codekb_service.list_components(space_id)}
+    components = await asyncio.to_thread(codekb_service.list_components, space_id)
+    meta_by_id = {c["id"]: c for c in components}
     referenced = [result.get("start_component")]
     for step in result.get("flow_steps", []):
         referenced.append(step.get("component"))
@@ -113,13 +121,14 @@ async def show_dependencies(
     require_current_user(request)
     codekb_service = CodeKBService.instance()
     try:
-        result = codekb_service.show_dependencies(space_id, name)
+        result = await asyncio.to_thread(codekb_service.show_dependencies, space_id, name)
     except SpaceNotFoundError:
         raise HTTPException(status_code=404, detail=f"Space not found: {space_id}")
     if result is None:
         raise HTTPException(status_code=404, detail=f"Component not found: {name}")
 
-    meta_by_id = {c["id"]: c for c in codekb_service.list_components(space_id)}
+    components = await asyncio.to_thread(codekb_service.list_components, space_id)
+    meta_by_id = {c["id"]: c for c in components}
     referenced = [result.get("component")]
     for key in (
         "direct_dependencies",
@@ -150,9 +159,12 @@ async def semantic_search(
     codekb_service = CodeKBService.instance()
     logger.info(f"GET /spaces/{space_id}/search q={q!r}, limit={limit}, user={user.sub}")
     try:
-        results = codekb_service.semantic_search(q, n_results=limit, space_id=space_id)
+        results = await asyncio.to_thread(
+            codekb_service.semantic_search, q, n_results=limit, space_id=space_id
+        )
         logger.info(f"GET /spaces/{space_id}/search returned {len(results)} result(s) for q={q!r}")
-        meta_by_id = {c["id"]: c for c in codekb_service.list_components(space_id)}
+        components = await asyncio.to_thread(codekb_service.list_components, space_id)
+        meta_by_id = {c["id"]: c for c in components}
         return attach_search_display_names(results, meta_by_id)
     except SpaceNotFoundError:
         logger.info(f"Space not found during search: {space_id}")

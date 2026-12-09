@@ -32,10 +32,10 @@ async def find_component(name: str, raw_output: bool = False, ctx: Context = Non
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(name)
     await asyncio.to_thread(gate_space_read, ctx, sid)
-    result = codekb_service.find_component(sid, component_name)
+    result = await asyncio.to_thread(codekb_service.find_component, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
-    _overlay_vector_description(codekb_service, sid, result)
+    await asyncio.to_thread(_overlay_vector_description, codekb_service, sid, result)
     return (
         json.dumps(wrap_external_fields(result), default=str)
         if raw_output
@@ -61,10 +61,10 @@ async def search_components(pattern: str, raw_output: bool = False, ctx: Context
     # component ids, the same way the UI route does.
     search_pattern = qualified.split(SPACE_SEP, 1)[1]
     await asyncio.to_thread(gate_space_read, ctx, sid)
-    results = codekb_service.search_components(sid, search_pattern)
+    results = await asyncio.to_thread(codekb_service.search_components, sid, search_pattern)
     if not results:
         return f"No components matching '{pattern}'"
-    _overlay_vector_descriptions(codekb_service, sid, results)
+    await asyncio.to_thread(_overlay_vector_descriptions, codekb_service, sid, results)
     if raw_output:
         return json.dumps(wrap_external_fields(results), default=str)
     return _format_component_list(results)
@@ -89,7 +89,9 @@ async def list_components(
     """
     codekb_service = CodeKBService.instance()
     await asyncio.to_thread(gate_space_read, ctx, space_id)
-    results = codekb_service.list_components(space_id, component_type=component_type)
+    results = await asyncio.to_thread(
+        codekb_service.list_components, space_id, component_type=component_type
+    )
     if raw_output:
         return json.dumps(wrap_external_fields(results), default=str)
     return _format_component_list(results)
@@ -110,10 +112,10 @@ async def show_component(name: str, raw_output: bool = False, ctx: Context = Non
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(name)
     await asyncio.to_thread(gate_space_read, ctx, sid)
-    result = codekb_service.find_component(sid, component_name)
+    result = await asyncio.to_thread(codekb_service.find_component, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
-    _overlay_vector_description(codekb_service, sid, result)
+    await asyncio.to_thread(_overlay_vector_description, codekb_service, sid, result)
     if raw_output:
         return json.dumps(wrap_external_fields(result), default=str)
     return _format_component_detail(result)
@@ -132,7 +134,7 @@ async def get_stats(space_id: str, raw_output: bool = False, ctx: Context = None
     """
     codekb_service = CodeKBService.instance()
     await asyncio.to_thread(gate_space_read, ctx, space_id)
-    stats = codekb_service.get_stats(space_id)
+    stats = await asyncio.to_thread(codekb_service.get_stats, space_id)
     if raw_output:
         return json.dumps(wrap_external_fields(stats), default=str)
     return _format_stats(stats)
@@ -351,7 +353,7 @@ async def list_hyperspaces(offset: int = 0) -> str:
         offset: Number of hyperspaces to skip from the start of the ordered list (default 0).
     """
     codekb_service = CodeKBService.instance()
-    results = codekb_service.list_hyperspaces()
+    results = await asyncio.to_thread(codekb_service.list_hyperspaces)
     page = _paginate(
         results, offset, _HYPERSPACE_SUMMARY_FIELDS, "hyperspace_id", "get_hyperspace_details"
     )
@@ -370,7 +372,7 @@ async def get_space_details(space_id: str, ctx: Context = None) -> str:
     """
     codekb_service = CodeKBService.instance()
     await asyncio.to_thread(gate_space_read, ctx, space_id)
-    result = codekb_service.get_space(space_id)
+    result = await asyncio.to_thread(codekb_service.get_space, space_id)
     return json.dumps(wrap_external_fields(result), default=str)
 
 
@@ -388,6 +390,5 @@ async def get_hyperspace_details(hyperspace_id: str) -> str:
     # member CONTENT paths (overview, semantic search) are gated; membership
     # metadata (ids, status, counts) is not content.
     codekb_service = CodeKBService.instance()
-    return json.dumps(
-        wrap_external_fields(codekb_service.get_hyperspace(hyperspace_id)), default=str
-    )
+    result = await asyncio.to_thread(codekb_service.get_hyperspace, hyperspace_id)
+    return json.dumps(wrap_external_fields(result), default=str)

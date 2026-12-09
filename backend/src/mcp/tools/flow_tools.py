@@ -30,7 +30,7 @@ async def trace_flow(
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(component)
     await asyncio.to_thread(gate_space_read, ctx, sid)
-    result = codekb_service.trace_flow(sid, component_name, depth)
+    result = await asyncio.to_thread(codekb_service.trace_flow, sid, component_name, depth)
     if result is None:
         return f"Component '{component_name}' not found or no flow steps detected."
     if raw_output:
@@ -53,7 +53,7 @@ async def show_dependencies(component: str, raw_output: bool = False, ctx: Conte
     codekb_service = CodeKBService.instance()
     sid, component_name = parse_component_input(component)
     await asyncio.to_thread(gate_space_read, ctx, sid)
-    result = codekb_service.show_dependencies(sid, component_name)
+    result = await asyncio.to_thread(codekb_service.show_dependencies, sid, component_name)
     if result is None:
         return f"Component '{component_name}' not found."
     if raw_output:
@@ -83,7 +83,9 @@ async def get_call_graph_with_source(
     await asyncio.to_thread(gate_space_read, ctx, sid)
     if depth is None:
         depth = int(require_config("analysis.call_graph_depth"))
-    call_graph = codekb_service.get_call_graph_with_source(sid, component_name, depth)
+    call_graph = await asyncio.to_thread(
+        codekb_service.get_call_graph_with_source, sid, component_name, depth
+    )
     if call_graph is None:
         return f"Component '{component_name}' not found or is not a function/method."
 

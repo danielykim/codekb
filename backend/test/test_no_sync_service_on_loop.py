@@ -34,20 +34,10 @@ GUARDED_DIRS = ("api/routes", "mcp/tools")
 
 RECEIVER_NAMES = frozenset({"codekb_service", "service", "svc"})
 
-# Files that still call the service from an async def and are being converted in a
-# separate pull request (issue #59, "Part of #59"). Each entry is a path relative to
-# backend/src. DELETE the entry in the pull request that converts the file. The test
+# Files that are exempt from this test. Each entry is a path relative to backend/src.
+# The list is empty: the last three files were converted for issue #59. The test
 # fails when an entry no longer has any violation, so the list can only shrink.
-ALLOWLIST = frozenset(
-    {
-        # Pending the query/flow pull request: delete this entry when it lands.
-        "api/routes/query.py",
-        # Pending the query/flow pull request: delete this entry when it lands.
-        "mcp/tools/query_tools.py",
-        # Pending the query/flow pull request: delete this entry when it lands.
-        "mcp/tools/flow_tools.py",
-    }
-)
+ALLOWLIST: frozenset[str] = frozenset()
 
 
 def _is_instance_call(node: ast.AST) -> bool:
